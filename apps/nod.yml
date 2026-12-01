@@ -1,0 +1,135 @@
+#!/bin/bash
+#
+# Nod - open source personal agent (n8n Labs). https://nod.n8n.io
+# GNU:        General Public License v3.0
+################################################################################
+#
+# Nod is a multi-container Compose stack (server, postgres, workspace, browser,
+# firewall, docker proxy), so this playbook drives upstream's own compose file
+# instead of a single docker_container task. Traefik/Shield attach via a
+# generated override file; upstream's compose.yaml is never edited.
+#
+# Needs Docker Engine 25+ (upstream's setup.sh enforces it).
+# Secrets (token, vault key, db password) live only in
+# /opt/appdata/nod/repo/deployment/self-host/.env (root, mode 600).
+# Keep the Vault key in your backup: the database alone cannot recover saved
+# credentials.
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    # FACTS #######################################################################
+    - name: 'Set Known Facts'
+      set_fact:
+        pgrole: 'nod'
+        intport: '4310'
+        repo_url: 'https://github.com/n8n-io/nod.git'
+        # Pinned: upstream publishes no server release tags. Bump deliberately.
+        repo_version: '80dd69f4a77af2df234c899c4b88c477a246ce3b'
+        repo_path: '/opt/appdata/nod/repo'
+        compose_dir: '/opt/appdata/nod/repo/deployment/self-host'
+        override_path: '/opt/appdata/nod/compose.override.json'
+
+    # CORE (MANDATORY) ############################################################
+    - name: 'Including cron job'
+      include_tasks: '/opt/communityapps/apps/_core.yml'
+
+    # PRE-FLIGHT ##################################################################
+    - name: 'Reading Docker Engine API version'
+      command: docker version --format '{{ '{{' }}.Server.APIVersion{{ '}}' }}'
+      register: docker_api
+      changed_when: false
+
+    - name: 'Requiring Docker Engine 25 or newer (API 1.44)'
+      fail:
+        msg: 'Nod needs Docker Engine 25+ (API 1.44+); this host reports API {{ docker_api.stdout }}. Upgrade Docker first.'
+      when: docker_api.stdout is version('1.44', '<')
+
+    # LABELS ######################################################################
+    - name: 'Adding Traefik'
+      set_fact:
+        pg_labels:
+          traefik.enable: 'true'
+          traefik.docker.network: 'plexguide'
+          traefik.port: '{{intport}}'
+          traefik.frontend.auth.forward.address: '{{gauth}}'
+          traefik.frontend.rule: 'Host:{{pgrole}}.{{domain.stdout}}{{tldset}}{{cname}}'
+          traefik.frontend.headers.SSLHost: '{{domain.stdout}}'
+          traefik.frontend.headers.SSLRedirect: 'true'
+          traefik.frontend.headers.STSIncludeSubdomains: 'true'
+          traefik.frontend.headers.STSPreload: 'true'
+          traefik.frontend.headers.STSSeconds: '315360000'
+          traefik.frontend.headers.browserXSSFilter: 'true'
+          traefik.frontend.headers.contentTypeNosniff: 'true'
+          traefik.frontend.headers.customResponseHeaders: 'X-Robots-Tag:noindex,nofollow,nosnippet,noarchive,notranslate,noimageindex'
+          traefik.frontend.headers.forceSTSHeader: 'true'
+
+    # SOURCE ######################################################################
+    - name: 'Creating {{pgrole}} appdata directory'
+      file:
+        path: '/opt/appdata/{{pgrole}}'
+        state: directory
+        mode: '0755'
+
+    - name: 'Syncing Nod source (pinned)'
+      git:
+        repo: '{{repo_url}}'
+        dest: '{{repo_path}}'
+        version: '{{repo_version}}'
+        update: true
+        force: true
+
+    # CONFIG ######################################################################
+    - name: 'Generating .env (keys and project name; kept if it exists)'
+      command: sh setup.sh
+      args:
+        chdir: '{{compose_dir}}'
+        creates: '{{compose_dir}}/.env'
+
+    - name: 'Setting NOD_PUBLIC_URL'
+      lineinfile:
+        path: '{{compose_dir}}/.env'
+        regexp: '^NOD_PUBLIC_URL='
+        line: 'NOD_PUBLIC_URL=https://{{pgrole}}.{{domain.stdout}}{{tldset}}{{cname}}'
+
+    # Compose accepts JSON as YAML, which avoids quoting the label values.
+    - name: 'Writing Traefik/Shield compose override'
+      copy:
+        dest: '{{override_path}}'
+        mode: '0644'
+        content: '{{ override | to_nice_json }}'
+      vars:
+        override:
+          services:
+            server:
+              networks:
+                - plexguide
+              labels: '{{pg_labels}}'
+          networks:
+            plexguide:
+              external: true
+
+    # MAIN DEPLOYMENT #############################################################
+    - name: 'Creating Docker config directory'
+      file:
+        path: '/tmp/nod-docker-config'
+        state: directory
+        mode: '0755'
+
+    - name: 'Creating Docker config without credential helpers'
+      copy:
+        dest: '/tmp/nod-docker-config/config.json'
+        content: '{}'
+        mode: '0644'
+
+    - name: 'Building and starting {{pgrole}}'
+      command: >
+        docker compose
+        --file compose.yaml
+        --file {{override_path}}
+        --env-file .env
+        up -d --build --wait
+      args:
+        chdir: '{{compose_dir}}'
+      environment:
+        DOCKER_CONFIG: '/tmp/nod-docker-config'
