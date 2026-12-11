@@ -4,7 +4,7 @@
 # GNU:        General Public License v3.0
 ################################################################################
 #
-# Upstream publishes no image or Dockerfile, so this clones a pinned tag and
+# Upstream publishes no image or Dockerfile, so this clones a pinned commit of the paulbryan fork and
 # builds notex:local with the Dockerfile embedded below.
 # Shield (Google login) is the only access control: Notex itself wants GitHub or
 # Google OAuth, so ENABLE_TEST_MODE gives it a built-in single-user login instead.
@@ -22,9 +22,9 @@
       set_fact:
         pgrole: 'notex'
         intport: '8080'
-        repo_url: 'https://github.com/smallnest/notex.git'
-        # Pinned to tag v0.3.1. Bump deliberately.
-        repo_version: 'f98667bae4125374e838498484f8ea080c66e9ca'
+        repo_url: 'https://github.com/paulbryan/notex.git'
+        # Pinned to feature/i18n-english on the paulbryan fork (upstream master + English UI). Bump deliberately.
+        repo_version: '872bf645803b971b51c485b67c476c21c631704a'
         repo_path: '/opt/appdata/notex/src'
         image: 'notex:local'
 
