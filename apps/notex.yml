@@ -24,7 +24,7 @@
         intport: '8080'
         repo_url: 'https://github.com/paulbryan/notex.git'
         # Pinned to feature/i18n-english on the paulbryan fork (upstream master + English UI). Bump deliberately.
-        repo_version: '872bf645803b971b51c485b67c476c21c631704a'
+        repo_version: 'e3dc6af0722ad21f2e4e2feb3a68e0355286139c'
         repo_path: '/opt/appdata/notex/src'
         image: 'notex:local'
 
