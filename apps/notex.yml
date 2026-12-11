@@ -1,0 +1,153 @@
+#!/bin/bash
+#
+# Notex - open source NotebookLM alternative. https://github.com/smallnest/notex
+# GNU:        General Public License v3.0
+################################################################################
+#
+# Upstream publishes no image or Dockerfile, so this clones a pinned tag and
+# builds notex:local with the Dockerfile embedded below.
+# Shield (Google login) is the only access control: Notex itself wants GitHub or
+# Google OAuth, so ENABLE_TEST_MODE gives it a built-in single-user login instead.
+# Do not exempt notex from Shield.
+#
+# Secrets live only in /var/plexguide/notex.env (root, mode 600). The first run
+# creates it with a random JWT_SECRET; add OPENAI_API_KEY (and optionally
+# OPENAI_BASE_URL / OPENAI_MODEL, or OLLAMA_BASE_URL / OLLAMA_MODEL) and rerun.
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    # FACTS #######################################################################
+    - name: 'Set Known Facts'
+      set_fact:
+        pgrole: 'notex'
+        intport: '8080'
+        repo_url: 'https://github.com/smallnest/notex.git'
+        # Pinned to tag v0.3.1. Bump deliberately.
+        repo_version: 'f98667bae4125374e838498484f8ea080c66e9ca'
+        repo_path: '/opt/appdata/notex/src'
+        image: 'notex:local'
+
+    # CORE (MANDATORY) ############################################################
+    - name: 'Including cron job'
+      include_tasks: '/opt/communityapps/apps/_core.yml'
+
+    # LABELS ######################################################################
+    - name: 'Adding Traefik'
+      set_fact:
+        pg_labels:
+          traefik.enable: 'true'
+          traefik.docker.network: 'plexguide'
+          traefik.port: '{{intport}}'
+          traefik.frontend.auth.forward.address: '{{gauth}}'
+          traefik.frontend.rule: 'Host:{{pgrole}}.{{domain.stdout}}{{tldset}}{{cname}}'
+          traefik.frontend.headers.SSLHost: '{{domain.stdout}}'
+          traefik.frontend.headers.SSLRedirect: 'true'
+          traefik.frontend.headers.STSIncludeSubdomains: 'true'
+          traefik.frontend.headers.STSPreload: 'true'
+          traefik.frontend.headers.STSSeconds: '315360000'
+          traefik.frontend.headers.browserXSSFilter: 'true'
+          traefik.frontend.headers.contentTypeNosniff: 'true'
+          traefik.frontend.headers.customResponseHeaders: 'X-Robots-Tag:noindex,nofollow,nosnippet,noarchive,notranslate,noimageindex'
+          traefik.frontend.headers.forceSTSHeader: 'true'
+          com.centurylinklabs.watchtower.enable: 'false'
+
+    # SOURCE AND IMAGE ############################################################
+    - name: 'Creating {{pgrole}} appdata directory'
+      file:
+        path: '/opt/appdata/{{pgrole}}'
+        state: directory
+        mode: '0755'
+
+    - name: 'Creating {{pgrole}} data directory (container runs as uid 10001)'
+      file:
+        path: '/opt/appdata/{{pgrole}}/data'
+        state: directory
+        owner: '10001'
+        mode: '0755'
+
+    - name: 'Syncing Notex source (pinned)'
+      git:
+        repo: '{{repo_url}}'
+        dest: '{{repo_path}}'
+        version: '{{repo_version}}'
+        update: true
+        force: true
+
+    - name: 'Writing Dockerfile'
+      copy:
+        dest: '{{repo_path}}/Dockerfile.pg'
+        mode: '0644'
+        content: |
+          # smallnest/notex publishes no image or Dockerfile; this builds it from a checkout of the upstream repo (the build context).
+          FROM golang:1.25-bookworm AS build
+          WORKDIR /src
+          COPY go.mod go.sum ./
+          RUN go mod download
+          COPY . .
+          RUN CGO_ENABLED=0 go build -trimpath -o /notex .
+
+          FROM python:3.12-slim-bookworm
+          # markitdown: PDF/DOCX/PPTX/XLSX conversion. yt-dlp: subtitles from YouTube/Bilibili URLs.
+          RUN pip install --no-cache-dir 'markitdown[pdf,docx,pptx,xlsx]' yt-dlp \
+           && useradd --system --create-home --uid 10001 notex \
+           && mkdir -p /app/data /app/logs && chown -R notex /app
+          COPY --from=build /notex /app/notex
+          USER notex
+          WORKDIR /app
+          ENV SERVER_HOST=0.0.0.0 SERVER_PORT=8080
+          EXPOSE 8080
+          CMD ["/app/notex", "-server"]
+
+    # A Docker config without credential helpers: the plex user's secretservice helper breaks builds over ssh.
+    - name: 'Creating Docker config directory'
+      file:
+        path: '/tmp/notex-docker-config'
+        state: directory
+        mode: '0755'
+
+    - name: 'Creating Docker config without credential helpers'
+      copy:
+        dest: '/tmp/notex-docker-config/config.json'
+        content: '{}'
+        mode: '0644'
+
+    - name: 'Building {{image}}'
+      command: docker build -q -t {{image}} -f Dockerfile.pg .
+      args:
+        chdir: '{{repo_path}}'
+      environment:
+        DOCKER_CONFIG: '/tmp/notex-docker-config'
+        DOCKER_BUILDKIT: '0'
+
+    # CONFIG ######################################################################
+    - name: 'Creating secrets file (kept if it exists)'
+      shell: umask 077 && printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)" > /var/plexguide/{{pgrole}}.env
+      args:
+        creates: '/var/plexguide/{{pgrole}}.env'
+
+    - name: 'Setting {{pgrole}} ENV'
+      set_fact:
+        pg_env:
+          TZ: 'Australia/Perth'
+          ENABLE_TEST_MODE: 'true'
+          TEST_USER_NAME: 'Paul'
+
+    # MAIN DEPLOYMENT #############################################################
+    - name: 'Deploying {{pgrole}}'
+      docker_container:
+        name: '{{pgrole}}'
+        image: '{{image}}'
+        pull: no
+        volumes:
+          - '/opt/appdata/{{pgrole}}/data:/app/data'
+        env: '{{pg_env}}'
+        env_file: '/var/plexguide/{{pgrole}}.env'
+        restart_policy: unless-stopped
+        networks:
+          - name: plexguide
+            aliases:
+              - '{{pgrole}}'
+        state: started
+        labels: '{{pg_labels}}'
+##PG-Community
