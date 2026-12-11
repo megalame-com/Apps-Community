@@ -59,11 +59,11 @@
         state: directory
         mode: '0755'
 
-    - name: 'Creating {{pgrole}} data directory (container runs as uid 10001)'
+    - name: 'Creating {{pgrole}} data directory (container runs as uid 1000, like PTS appdata)'
       file:
         path: '/opt/appdata/{{pgrole}}/data'
         state: directory
-        owner: '10001'
+        owner: '1000'
         mode: '0755'
 
     - name: 'Syncing Notex source (pinned)'
@@ -90,7 +90,7 @@
           FROM python:3.12-slim-bookworm
           # markitdown: PDF/DOCX/PPTX/XLSX conversion. yt-dlp: subtitles from YouTube/Bilibili URLs.
           RUN pip install --no-cache-dir 'markitdown[pdf,docx,pptx,xlsx]' yt-dlp \
-           && useradd --system --create-home --uid 10001 notex \
+           && useradd --system --create-home --uid 1000 notex \
            && mkdir -p /app/data /app/logs && chown -R notex /app
           COPY --from=build /notex /app/notex
           USER notex
