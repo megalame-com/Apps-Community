@@ -17,7 +17,7 @@
         extport: '3030'
         # Pinned: the image runs its own PostgreSQL and migrates it on start.
         # Upgrade by editing this after a backup.
-        image: 'ghcr.io/kikootwo/readmeabook:1.3.0'
+        image: 'ghcr.io/kikootwo/readmeabook:1.4.0'
 
     # CORE (MANDATORY) ############################################################
     - name: 'Including cron job'
