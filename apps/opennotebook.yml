@@ -54,13 +54,26 @@
     - name: 'Setting {{pgrole}} ENV'
       set_fact:
         pg_env:
-          OPEN_NOTEBOOK_ENCRYPTION_KEY: 'D2b0PGjDKqNJNaQwOvdiEx7Aj2tfwrmehXCG6qfRrNMiryKHDYGXXg3lkLjuuuhe'
           SURREAL_URL: 'ws://surrealdb:8000/rpc'
           SURREAL_USER: 'root'
-          SURREAL_PASSWORD: 'root'
           SURREAL_NAMESPACE: 'open_notebook'
           SURREAL_DATABASE: 'open_notebook'
           API_URL: 'https://{{pgrole}}.{{domain.stdout}}'
+
+    # Secrets live outside the repo, generated once per server (root-only). The encryption key protects the API
+    # keys Open Notebook stores; the SurrealDB password replaces root/root, which any container on plexguide could use.
+    - name: 'Generating {{pgrole}} secrets (first deploy only)'
+      shell: |
+        umask 077
+        pass=$(openssl rand -hex 32)
+        {
+          echo "OPEN_NOTEBOOK_ENCRYPTION_KEY=$(openssl rand -base64 48)"
+          echo "SURREAL_PASSWORD=$pass"   # read by Open Notebook
+          echo "SURREAL_USER=root"
+          echo "SURREAL_PASS=$pass"       # read by surreal start
+        } > /var/plexguide/{{pgrole}}.env
+      args:
+        creates: '/var/plexguide/{{pgrole}}.env'
 
     # MAIN DEPLOYMENT #############################################################
     - name: 'Deploying {{pgrole2}}'
@@ -68,9 +81,10 @@
         name: '{{pgrole2}}'
         image: '{{image2}}'
         pull: yes
-        command: 'start --user root --pass root --bind 0.0.0.0:8000 rocksdb:/mydata/mydatabase.db'
+        command: 'start --bind 0.0.0.0:8000 rocksdb:/mydata/mydatabase.db'   # user and password from env_file
         user: root
         volumes: '{{pg_volumes2}}'
+        env_file: '/var/plexguide/{{pgrole}}.env'
         restart_policy: unless-stopped
         networks:
           - name: plexguide
@@ -88,6 +102,7 @@
           - '{{ports.stdout}}{{extport2}}:{{intport2}}'
         volumes: '{{pg_volumes}}'
         env: '{{pg_env}}'
+        env_file: '/var/plexguide/{{pgrole}}.env'
         restart_policy: unless-stopped
         networks:
           - name: plexguide
