@@ -66,12 +66,10 @@
       shell: |
         umask 077
         pass=$(openssl rand -hex 32)
-        {
-          echo "OPEN_NOTEBOOK_ENCRYPTION_KEY=$(openssl rand -base64 48)"
-          echo "SURREAL_PASSWORD=$pass"   # read by Open Notebook
-          echo "SURREAL_USER=root"
-          echo "SURREAL_PASS=$pass"       # read by surreal start
-        } > /var/plexguide/{{pgrole}}.env
+        # Separate files, so SurrealDB (which holds the encrypted records) never sees the key that decrypts them.
+        printf 'SURREAL_USER=root\nSURREAL_PASS=%s\n' "$pass" > /var/plexguide/{{pgrole2}}.env
+        printf 'OPEN_NOTEBOOK_ENCRYPTION_KEY=%s\nSURREAL_PASSWORD=%s\n' "$(openssl rand -base64 48)" "$pass" \
+          > /var/plexguide/{{pgrole}}.env
       args:
         creates: '/var/plexguide/{{pgrole}}.env'
 
@@ -84,7 +82,7 @@
         command: 'start --bind 0.0.0.0:8000 rocksdb:/mydata/mydatabase.db'   # user and password from env_file
         user: root
         volumes: '{{pg_volumes2}}'
-        env_file: '/var/plexguide/{{pgrole}}.env'
+        env_file: '/var/plexguide/{{pgrole2}}.env'
         restart_policy: unless-stopped
         networks:
           - name: plexguide
